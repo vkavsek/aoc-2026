@@ -1,11 +1,20 @@
 <img src="./.assets/christmas_ferris.png" width="164">
 
-# 🎄 Advent of Code {year}
+# 🎄 Advent of Code 2026
 
 Solutions for [Advent of Code](https://adventofcode.com/) in [Rust](https://www.rust-lang.org/).
 
 <!--- advent_readme_stars table --->
 
+<!--- benchmarking table --->
+
+## Benchmarks
+
+|           Day            |  Part 1  |  Part 2  |
+| :----------------------: | :------: | :------: |
+| [Day 1](./src/bin/01.rs) | `33.2µs` | `32.9µs` |
+
+**Total: 0.07ms**
 <!--- benchmarking table --->
 
 ---
@@ -16,16 +25,16 @@ This template supports all major OS (macOS, Linux, Windows).
 
 ### 📝 Create your repository
 
-1.  Open [the template repository](https://github.com/fspoettel/advent-of-code-rust) on Github.
-2.  Click [Use this template](https://github.com/fspoettel/advent-of-code-rust/generate) and create your repository.
-3.  Clone your repository to your computer.
-4.  If you are solving a previous year's advent of code, change the `AOC_YEAR` variable in `.cargo/config.toml` to reflect the year you are solving.
+1. Open [the template repository](https://github.com/fspoettel/advent-of-code-rust) on Github.
+2. Click [Use this template](https://github.com/fspoettel/advent-of-code-rust/generate) and create your repository.
+3. Clone your repository to your computer.
+4. If you are solving a previous year's advent of code, change the `AOC_YEAR` variable in `.cargo/config.toml` to reflect the year you are solving.
 
 ### 💻 Setup rust
 
-1.  Install the [Rust toolchain](https://www.rust-lang.org/tools/install).
-2.  (recommended) Install the [rust-analyzer](https://rust-analyzer.github.io/manual.html) extension for your code editor.
-3.  (optional) Install a native debugger. If you are using VS Code, [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) is a good option.
+1. Install the [Rust toolchain](https://www.rust-lang.org/tools/install).
+2. (recommended) Install the [rust-analyzer](https://rust-analyzer.github.io/manual.html) extension for your code editor.
+3. (optional) Install a native debugger. If you are using VS Code, [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) is a good option.
 
 ---
 
@@ -135,9 +144,9 @@ The `cargo time` command allows you to benchmark your code and store timings in 
 
 `cargo time` has three modes of execution:
 
-1.  `cargo time` without arguments incrementally benches solutions that do not have been stored in the readme yet and skips the rest.
-2.  `cargo time <day>` benches a single solution.
-3.  `cargo time --all` benches all solutions.
+1. `cargo time` without arguments incrementally benches solutions that do not have been stored in the readme yet and skips the rest.
+2. `cargo time <day>` benches a single solution.
+3. `cargo time --all` benches all solutions.
 
 By default, `cargo time` does not write to the readme. In order to do so, append the `--store` flag: `cargo time --store`.
 
@@ -272,10 +281,10 @@ You can pass the report a tool like [dh-view](https://nnethercote.github.io/dh_v
 
 ### Use VS Code to debug your code
 
-1.  Install [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer) and [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb).
-2.  Set breakpoints in your code. [^3]
-3.  Click _Debug_ next to the unit test or the _main_ function. [^4]
-4.  The debugger will halt your program at the specific line and allow you to inspect the local stack. [^5]
+1. Install [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer) and [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb).
+2. Set breakpoints in your code. [^3]
+3. Click _Debug_ next to the unit test or the _main_ function. [^4]
+4. The debugger will halt your program at the specific line and allow you to inspect the local stack. [^5]
 
 ## Useful crates
 
