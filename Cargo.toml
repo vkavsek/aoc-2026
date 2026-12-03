@@ -38,6 +38,6 @@ rapidhash = "4"
 itertools = "0.15"
 anyhow = "1"
 # Multithreading
-parking_lot = "0.13"
+# parking_lot = "0.13"
 rayon = "1"
 dashmap = { version = "6", features = ["rayon"] }
