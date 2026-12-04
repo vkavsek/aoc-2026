@@ -29,6 +29,7 @@ pub fn part_one(input: &str) -> Option<u64> {
     Some(squares)
 }
 
+// TODO: bitsets?
 pub fn part_two(input: &str) -> Option<u64> {
     let parsed = parse_input(input);
     let indices = parsed
@@ -93,7 +94,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn test_part_one() {
         let result = part_one("#####\n#####\n#####\n#####\n#####");
         assert_eq!(result, Some(30));
