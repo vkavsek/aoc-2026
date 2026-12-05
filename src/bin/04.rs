@@ -1,17 +1,14 @@
 advent_of_code::solution!(4);
 
 fn shortest_period(line: &str) -> u64 {
-    let bytes = line.as_bytes();
-    let Some(valid_id) = bytes.iter().position(|byte| *byte != b'?') else {
-        return 1;
-    };
-    let valid_len = bytes.len() - valid_id;
+    let bytes = line.trim_matches('?').as_bytes();
+    let len = bytes.len();
 
-    'period: for period in 1..valid_len {
+    'period: for period in 1..len {
         // make sure not to check offsets without pairs
-        // offs + period < valid_len
-        for offs in 0..period.min(valid_len - period) {
-            let mut known_colors = bytes[(valid_id + offs)..]
+        // offs + period < length
+        for offs in 0..period.min(len - period) {
+            let mut known_colors = bytes[offs..]
                 .iter()
                 .copied()
                 .step_by(period)
@@ -25,8 +22,8 @@ fn shortest_period(line: &str) -> u64 {
         }
         return period as u64;
     }
-
-    valid_len as u64
+    // fallback
+    len.max(1) as u64
 }
 
 pub fn part_one(input: &str) -> Option<u64> {
