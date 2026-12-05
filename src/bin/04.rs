@@ -1,5 +1,6 @@
 advent_of_code::solution!(4);
 
+/// Worst case -> O(n²)
 fn shortest_period(line: &str) -> u64 {
     let bytes = line.trim_matches('?').as_bytes();
     let len = bytes.len();
