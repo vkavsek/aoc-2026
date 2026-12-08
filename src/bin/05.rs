@@ -43,7 +43,32 @@ pub fn part_one(input: &str) -> Option<u64> {
 }
 
 pub fn part_two(input: &str) -> Option<u64> {
-    None
+    let buttons: Vec<Button> = input
+        .split('[')
+        .skip(1)
+        .map(|b| b.parse().unwrap())
+        .collect();
+
+    let mut seen = [false; 10_000];
+    let mut pending = Vec::new();
+
+    seen[0] = true;
+    pending.push(0);
+    let mut total = 0;
+
+    while let Some(display) = pending.pop() {
+        for button in buttons.iter() {
+            if let Some(modified_display) = button.action_verify(display)
+                && !seen[modified_display as usize]
+            {
+                pending.push(modified_display);
+                seen[modified_display as usize] = true;
+                total += modified_display;
+            }
+        }
+    }
+
+    Some(total)
 }
 
 #[derive(Debug)]
@@ -57,15 +82,20 @@ enum Button {
 }
 
 impl Button {
-    fn action(&self, value: u64) -> u64 {
+    fn action(&self, display: u64) -> u64 {
         match self {
-            Button::Num(d) => value * 10 + *d,
-            Button::Mult(d) => value * *d,
-            Button::Div(d) => value / *d,
-            Button::Oct => octal(value).expect("invalid octal conversion"),
-            Button::Bksp => value / 10,
-            Button::Repl { from, to } => repl(value, *from, *to).expect("invalid repl"),
+            Button::Num(d) => display * 10 + *d,
+            Button::Mult(d) => display * *d,
+            Button::Div(d) => display / *d,
+            Button::Oct => octal(display).expect("invalid octal conversion"),
+            Button::Bksp => display / 10,
+            Button::Repl { from, to } => repl(display, *from, *to).expect("invalid repl"),
         }
+    }
+
+    fn action_verify(&self, display: u64) -> Option<u64> {
+        let n = self.action(display);
+        if n > 9999 { None } else { Some(n) }
     }
 }
 
@@ -142,6 +172,6 @@ mod tests {
     #[test]
     fn test_part_two() {
         let result = part_two(&advent_of_code::template::read_file("examples", DAY));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(35332647));
     }
 }
