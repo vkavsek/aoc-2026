@@ -13,23 +13,23 @@ pub fn part_one(input: &str) -> Option<u64> {
         .collect();
 
     let mut reachable_displays = RapidHashSet::new();
-    let mut display_after_one_press = RapidHashSet::new();
-    let mut displays_after_two_presses = RapidHashSet::new();
+    let mut display_after_one_press = Vec::new();
+    let mut displays_after_two_presses = Vec::new();
 
-    // doesn't add to the sum
-    // reachable_displays.insert(0);
-
+    reachable_displays.insert(0);
     for a in buttons.iter() {
         let next_display = a.action(0);
-        reachable_displays.insert(next_display);
-        display_after_one_press.insert(next_display);
+        if reachable_displays.insert(next_display) {
+            display_after_one_press.push(next_display);
+        }
     }
 
     for &display in display_after_one_press.iter() {
         for b in buttons.iter() {
             let next_display = b.action(display);
-            reachable_displays.insert(next_display);
-            displays_after_two_presses.insert(next_display);
+            if reachable_displays.insert(next_display) {
+                displays_after_two_presses.push(next_display);
+            }
         }
     }
 
@@ -39,7 +39,6 @@ pub fn part_one(input: &str) -> Option<u64> {
         }
     }
 
-    // then sum those values
     Some(reachable_displays.iter().sum())
 }
 
