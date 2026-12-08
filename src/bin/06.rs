@@ -6,35 +6,23 @@ use rapidhash::{HashMapExt, RapidHashMap, RapidHashSet};
 advent_of_code::solution!(6);
 
 fn parse_part_one(input: &str) -> anyhow::Result<RapidHashMap<u64, RapidHashSet<u64>>> {
-    let mut lights_neighbors_map = RapidHashMap::new();
+    let mut lights_neighbors_map: RapidHashMap<u64, RapidHashSet<u64>> = RapidHashMap::new();
     for line in input.trim().lines() {
-        let (vertex, edges) = line.split_at(line.find('-').ok_or(anyhow!("Invalid input"))?);
+        let (vertex, edges) = line.split_once('-').ok_or_else(|| anyhow!("Missing -"))?;
         let vertex = vertex.parse::<u64>()?;
 
-        for connected_vertex in edges[1..].split(',') {
+        for connected_vertex in edges.split(',') {
             let connected_vertex = connected_vertex.parse::<u64>()?;
 
             lights_neighbors_map
                 .entry(connected_vertex)
-                .and_modify(|x: &mut RapidHashSet<_>| {
-                    x.insert(vertex);
-                })
-                .or_insert({
-                    let mut s = RapidHashSet::default();
-                    s.insert(vertex);
-                    s
-                });
+                .or_default()
+                .insert(vertex);
 
             lights_neighbors_map
                 .entry(vertex)
-                .and_modify(|x| {
-                    x.insert(connected_vertex);
-                })
-                .or_insert({
-                    let mut s = RapidHashSet::default();
-                    s.insert(connected_vertex);
-                    s
-                });
+                .or_default()
+                .insert(connected_vertex);
         }
     }
 
@@ -53,7 +41,7 @@ pub fn part_one(input: &str) -> Option<u64> {
         }
     }
 
-    let mut center_light = None;
+    let mut last_light = None;
     while let Some(light) = work_queue.pop_front() {
         let neighbors = lnm.get(light).expect("work_queue comes from lnm");
         for neig in neighbors.iter() {
@@ -61,12 +49,13 @@ pub fn part_one(input: &str) -> Option<u64> {
                 work_queue.push_back(neig);
             }
         }
-        if work_queue.is_empty() {
-            center_light = Some(*light);
-        }
+
+        last_light = Some(*light);
     }
 
-    center_light
+    // breadth-first-search visits lights from the boundary inward,
+    // and only the center is in the final layer.
+    last_light
 }
 
 pub fn part_two(input: &str) -> Option<u64> {
