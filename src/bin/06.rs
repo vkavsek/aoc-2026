@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 
 use anyhow::anyhow;
-use rapidhash::{HashMapExt, RapidHashMap};
 
 advent_of_code::solution!(6);
 
@@ -15,66 +14,42 @@ pub fn part_two(input: &str) -> Option<u64> {
     None
 }
 
-#[derive(Debug)]
-struct LightNeighbors {
-    label: u64,
-    neighbors: Neighbors,
-}
-
-impl LightNeighbors {
-    fn new(label: u64) -> Self {
-        Self {
-            label,
-            neighbors: Default::default(),
-        }
-    }
-}
-
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy)]
 struct Neighbors {
     ids: [usize; 4],
     len: usize,
 }
 
 impl Neighbors {
-    fn insert(&mut self, id: usize) {
+    /// returns true if insertion was succesful - id wasn't already in the Neighbors
+    fn insert(&mut self, id: usize) -> bool {
         if self.ids[..self.len].contains(&id) {
-            return;
+            return false;
         }
+        self.insert_no_check(id);
+        true
+    }
+
+    /// always inserts at self.idx[self.len]
+    fn insert_no_check(&mut self, id: usize) {
         self.ids[self.len] = id;
         self.len += 1;
     }
 }
 
-fn insert_neighbor(
-    lights_neighbors: &mut Vec<LightNeighbors>,
-    idx_by_label: &mut RapidHashMap<u64, usize>,
-    source_idx: usize,
-    neighbor_label: u64,
-) {
-    let idx = index_for_label(idx_by_label, neighbor_label, || {
-        let idx = lights_neighbors.len();
-        // add neighbor
-        lights_neighbors.push(LightNeighbors::new(neighbor_label));
-        idx
-    });
+fn insert_neighbor(lights_neighbors: &mut [Neighbors], source_idx: usize, neighbor_label: u64) {
+    let neigh_idx = neighbor_label as usize;
 
-    // register neighbor with source
-    lights_neighbors[idx].neighbors.insert(source_idx);
-    lights_neighbors[source_idx].neighbors.insert(idx);
+    if lights_neighbors[source_idx].insert(neigh_idx) {
+        // if we just inserted the neighbor, we know we haven't seen this pair yet.
+        lights_neighbors[neigh_idx].insert_no_check(source_idx);
+    }
 }
 
-fn index_for_label(
-    idx_by_label: &mut RapidHashMap<u64, usize>,
-    label: u64,
-    f: impl FnOnce() -> usize,
-) -> usize {
-    *idx_by_label.entry(label).or_insert_with(f)
-}
-
-fn parse_part_one(input: &str) -> anyhow::Result<Vec<LightNeighbors>> {
-    let mut lights_neighbors = Vec::with_capacity(2026);
-    let mut idx_by_label = RapidHashMap::new();
+fn parse_part_one(input: &str) -> anyhow::Result<Vec<Neighbors>> {
+    // label == index
+    // assuming max possible light label is 2026
+    let mut lights_neighbors: Vec<Neighbors> = vec![Neighbors::default(); 2027];
 
     for line in input.trim().lines() {
         let mut label = 0u64;
@@ -91,49 +66,37 @@ fn parse_part_one(input: &str) -> anyhow::Result<Vec<LightNeighbors>> {
                     .checked_mul(10)
                     .and_then(|label| label.checked_add((byte - b'0') as u64))
                     .ok_or_else(|| anyhow!("u64 overflow"))?;
-            } else if accumulating {
-                // store
-                accumulating = false;
-                match *byte {
-                    b'-' => {
-                        if source_idx.is_some() {
-                            return Err(anyhow!("invalid input: {line}"));
-                        }
-                        let idx = index_for_label(&mut idx_by_label, label, || {
-                            let idx = lights_neighbors.len();
-                            lights_neighbors.push(LightNeighbors::new(label));
-                            idx
-                        });
-                        source_idx = Some(idx);
-                        label = 0;
-                    }
-                    b',' => {
-                        if let Some(source_idx) = source_idx {
-                            insert_neighbor(
-                                &mut lights_neighbors,
-                                &mut idx_by_label,
-                                source_idx,
-                                label,
-                            );
-                            // reset vars
-                            label = 0;
-                        } else {
-                            return err_line();
-                        }
-                    }
-                    _ => {
-                        return err_line();
-                    }
-                }
-            } else {
+
+                continue;
+            }
+
+            if !accumulating || label > 2026 {
                 return err_line();
             }
+
+            // not a digit and we were just accumulating - store
+            accumulating = false;
+            match (*byte, source_idx) {
+                (b'-', None) => {
+                    let idx = label as usize;
+                    source_idx = Some(idx);
+                }
+                (b',', Some(source_idx)) => {
+                    insert_neighbor(&mut lights_neighbors, source_idx, label);
+                }
+                _ => {
+                    return err_line();
+                }
+            }
+            // reset for new accumulation
+            label = 0;
         }
 
         if let Some(source_idx) = source_idx
             && accumulating
+            && label <= 2026
         {
-            insert_neighbor(&mut lights_neighbors, &mut idx_by_label, source_idx, label);
+            insert_neighbor(&mut lights_neighbors, source_idx, label);
         } else {
             return Err(anyhow!("expected a neighbor at end of line: {line}"));
         }
@@ -144,11 +107,11 @@ fn parse_part_one(input: &str) -> anyhow::Result<Vec<LightNeighbors>> {
 
 /// Breadth-first search through the lights.
 /// Starts at the edges and walks inwards.
-fn bfs_center_light(lights_neighbors: Vec<LightNeighbors>) -> Option<u64> {
+fn bfs_center_light(lights_neighbors: Vec<Neighbors>) -> Option<u64> {
     let mut discovered = vec![false; lights_neighbors.len()];
     let mut work_queue = VecDeque::new();
 
-    for (i, neighbors) in lights_neighbors.iter().map(|ln| &ln.neighbors).enumerate() {
+    for (i, neighbors) in lights_neighbors.iter().enumerate() {
         if neighbors.len == 2 || neighbors.len == 3 {
             work_queue.push_back(i);
             discovered[i] = true;
@@ -156,16 +119,16 @@ fn bfs_center_light(lights_neighbors: Vec<LightNeighbors>) -> Option<u64> {
     }
 
     let mut last_light = None;
-    while let Some(index) = work_queue.pop_front() {
-        let LightNeighbors { label, neighbors } = &lights_neighbors[index];
-        for &neigh_index in neighbors.ids[..neighbors.len].iter() {
-            if !discovered[neigh_index] {
-                work_queue.push_back(neigh_index);
-                discovered[neigh_index] = true;
+    while let Some(idx) = work_queue.pop_front() {
+        let neighbors = &lights_neighbors[idx];
+        for &neigh_idx in neighbors.ids[..neighbors.len].iter() {
+            if !discovered[neigh_idx] {
+                work_queue.push_back(neigh_idx);
+                discovered[neigh_idx] = true;
             }
         }
 
-        last_light = Some(*label);
+        last_light = Some(idx as u64);
     }
 
     // breadth-first-search visits lights from the boundary inward,
@@ -180,14 +143,10 @@ mod tests {
     #[test]
     fn test_parser_final_neighbor() {
         let lights = parse_part_one("7-18,0").unwrap();
-        let source = &lights[0].neighbors;
-        let labels: Vec<_> = source.ids[..source.len]
-            .iter()
-            .map(|&idx| lights[idx].label)
-            .collect();
-        assert_eq!(labels, [18, 0]);
+        let source = &lights[7];
+        assert_eq!(source.ids[..source.len], [18, 0]);
 
-        for line in ["7", "7-", "7-18,"] {
+        for line in ["7", "7-", "7-18,", "7-2027", "7-2027,8"] {
             assert!(parse_part_one(line).is_err(), "accepted {line:?}");
         }
     }
