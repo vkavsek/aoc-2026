@@ -41,3 +41,11 @@ anyhow = "1"
 # parking_lot = "0.13"
 rayon = "1"
 dashmap = { version = "6", features = ["rayon"] }
+derive_more = { version = "2.1.1", features = [
+    "display",
+    "add",
+    "add_assign",
+    "mul",
+    "sum",
+    "from",
+] }

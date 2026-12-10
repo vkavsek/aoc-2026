@@ -1,19 +1,169 @@
 use std::collections::VecDeque;
 
 use anyhow::anyhow;
+use derive_more::{Add, AddAssign, Display, From, Mul, Sub, SubAssign, Sum};
+use itertools::Itertools;
 
 advent_of_code::solution!(6);
 
+/// Returns the label of the light at the center of the grid.
 pub fn part_one(input: &str) -> Option<u64> {
-    let lights_neighbors = parse_part_one(input).unwrap();
+    let lights_neighbors = parse_light_neighbor_map(input).unwrap();
 
     bfs_center_light(lights_neighbors)
 }
 
-pub fn part_two(input: &str) -> Option<u64> {
-    None
+/// Parses the light connections and returns `None` while part two is unfinished.
+pub fn part_two(input: &str) -> Option<Coords> {
+    let lights_neighbors = parse_light_neighbor_map(input).unwrap();
+
+    let corners: [usize; 4] = lights_neighbors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, ns)| (ns.len == 2).then_some(i))
+        .collect_array()?;
+
+    let start_corner = corners[0];
+    let dists_to_start = distances_from(&lights_neighbors, start_corner);
+    let right_corner = *corners[1..]
+        .iter()
+        .min_by_key(|&&id| dists_to_start[id].expect("just computed"))?;
+    let dists_to_right = distances_from(&lights_neighbors, right_corner);
+    let w = i32::try_from(dists_to_start[right_corner].unwrap()).expect("light label too big");
+
+    let anchors_origin_coords: [Coords; 3] = [1, 2, 3]
+        .into_iter()
+        .map(|id| get_coords(&dists_to_start, &dists_to_right, w, id).unwrap())
+        .collect_array()?;
+
+    // TODO:
+    #[cfg(test)]
+    let targets = [(11, 20), (10, 22), (12, 20)];
+    #[cfg(not(test))]
+    let targets = [(47, 30), (29, 59), (56, 35)];
+
+    let anchors_target_coords: [Coords; 3] =
+        targets.into_iter().map(Coords::from).collect_array()?;
+
+    let anchors_origin_paths = get_anchors_paths(&anchors_origin_coords)?;
+    let anchors_target_paths = get_anchors_paths(&anchors_target_coords)?;
+
+    let directions = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
+    let mut desired_swap_and_dir = (false, Coords::from((1, 1)));
+    'swap: for swap in [false, true] {
+        'dir: for dir in directions {
+            let dir = dir.into();
+            for i in 0..3 {
+                let new_path = anchors_origin_paths[i].transform(swap, dir);
+                let target_path = anchors_target_paths[i];
+                if new_path != target_path {
+                    continue 'dir;
+                }
+                desired_swap_and_dir = (swap, dir);
+                continue;
+            }
+            // if we finish we found the direction
+            break 'swap;
+        }
+    }
+
+    let search_light_new_coords = {
+        #[cfg(test)]
+        let target_id = 7;
+        #[cfg(not(test))]
+        let target_id = 2026;
+        let current_coords = get_coords(&dists_to_start, &dists_to_right, w, target_id).unwrap();
+        let current_path_from_1 = current_coords - anchors_origin_coords[0];
+        let (swap, dir) = desired_swap_and_dir;
+        let target_path_from_1 = current_path_from_1.transform(swap, dir);
+
+        let target_coords_1 = anchors_target_coords[0];
+        target_coords_1 + target_path_from_1
+    };
+
+    Some(search_light_new_coords)
 }
 
+fn get_anchors_paths(anchors_coords: &[Coords; 3]) -> Option<[Coords; 3]> {
+    anchors_coords
+        .iter()
+        .enumerate()
+        .flat_map(|(i, coords)| {
+            anchors_coords[i + 1..]
+                .iter()
+                .map(|other_coords| *other_coords - *coords)
+        })
+        .collect_array()
+}
+
+fn get_coords(
+    dists_to_start: &[Option<usize>],
+    dists_to_right: &[Option<usize>],
+    width: i32,
+    id: usize,
+) -> anyhow::Result<Coords> {
+    let err = || anyhow!("{id} has no computed distances");
+    let dist_for_id = |dists: &[Option<usize>], id: usize| {
+        let dist = i32::try_from(dists[id].ok_or_else(err)?)?;
+        Ok::<i32, anyhow::Error>(dist)
+    };
+    let left = dist_for_id(dists_to_start, id)?;
+    let right = dist_for_id(dists_to_right, id)?;
+    let y = (left + right - width) / 2;
+    let x = left - y;
+
+    Ok(Coords::from((x, y)))
+}
+
+/// Computes the fewest wires needed to reach each light from `start_id`.
+/// Each light's label indexes both `lights_neighbors` and the result.
+/// Unreachable lights have a distance of `None`.
+fn distances_from(lights_neighbors: &[Neighbors], start_id: usize) -> Vec<Option<usize>> {
+    let mut distances = vec![None; lights_neighbors.len()];
+    let mut work_queue = VecDeque::new();
+    distances[start_id] = Some(0);
+    work_queue.push_back(start_id);
+
+    while let Some(id) = work_queue.pop_front() {
+        let dist = distances[id].expect("should be in distances");
+        let neighbors = lights_neighbors[id];
+        for &n_id in neighbors.ids[..neighbors.len].iter() {
+            let n_dist = &mut distances[n_id];
+            if n_dist.is_some() {
+                continue;
+            }
+            *n_dist = Some(dist + 1);
+            work_queue.push_back(n_id);
+        }
+    }
+    distances
+}
+
+#[derive(
+    Debug, Display, Clone, Copy, Add, From, AddAssign, Sum, Sub, SubAssign, Mul, PartialEq, Eq,
+)]
+#[from((i32, i32))]
+#[display("{x},{y}")]
+#[mul(forward)]
+pub struct Coords {
+    x: i32,
+    y: i32,
+}
+impl Coords {
+    pub fn transform(self, swap: bool, dir: Self) -> Self {
+        let swapped = if swap { self.swap() } else { self };
+        swapped * dir
+    }
+
+    pub fn swap(self) -> Self {
+        Self {
+            x: self.y,
+            y: self.x,
+        }
+    }
+}
+
+/// Stores the labels of up to four lights wired directly to one light.
 #[derive(Default, Debug, Clone, Copy)]
 struct Neighbors {
     ids: [usize; 4],
@@ -21,7 +171,7 @@ struct Neighbors {
 }
 
 impl Neighbors {
-    /// returns true if insertion was succesful - id wasn't already in the Neighbors
+    /// Adds `id` if absent and returns whether it was added.
     fn insert(&mut self, id: usize) -> bool {
         if self.ids[..self.len].contains(&id) {
             return false;
@@ -30,38 +180,37 @@ impl Neighbors {
         true
     }
 
-    /// always inserts at self.idx[self.len]
+    /// Appends `id` without checking for duplicates.
     fn insert_no_check(&mut self, id: usize) {
         self.ids[self.len] = id;
         self.len += 1;
     }
 }
 
-fn insert_neighbor(lights_neighbors: &mut [Neighbors], source_idx: usize, neighbor_label: u64) {
-    let neigh_idx = neighbor_label as usize;
+/// Records a wire between two lights in both neighbor lists.
+fn insert_neighbor(lights_neighbors: &mut [Neighbors], source_id: usize, neighbor_label: u64) {
+    let neigh_id = neighbor_label as usize;
 
-    if lights_neighbors[source_idx].insert(neigh_idx) {
-        // if we just inserted the neighbor, we know we haven't seen this pair yet.
-        lights_neighbors[neigh_idx].insert_no_check(source_idx);
+    if lights_neighbors[source_id].insert(neigh_id) {
+        // A new connection is also missing from the other light's list.
+        lights_neighbors[neigh_id].insert_no_check(source_id);
     }
 }
 
-fn parse_part_one(input: &str) -> anyhow::Result<Vec<Neighbors>> {
-    // label == index
-    // assuming max possible light label is 2026
+/// Parses the wiring diagram into neighbor lists indexed by light label.
+fn parse_light_neighbor_map(input: &str) -> anyhow::Result<Vec<Neighbors>> {
+    // Reserve one slot for each label from 0 through 2026.
     let mut lights_neighbors: Vec<Neighbors> = vec![Neighbors::default(); 2027];
 
     for line in input.trim().lines() {
         let mut label = 0u64;
         let mut accumulating = false;
-        let mut source_idx = None;
-        // parse byte by byte
+        let mut source_id = None;
         for byte in line.as_bytes().iter() {
             let err_line = || Err(anyhow!("invalid input: {line}"));
 
             if byte.is_ascii_digit() {
                 accumulating = true;
-                // accumulate
                 label = label
                     .checked_mul(10)
                     .and_then(|label| label.checked_add((byte - b'0') as u64))
@@ -74,29 +223,28 @@ fn parse_part_one(input: &str) -> anyhow::Result<Vec<Neighbors>> {
                 return err_line();
             }
 
-            // not a digit and we were just accumulating - store
+            // The separator determines whether the label names the source or a neighbor.
             accumulating = false;
-            match (*byte, source_idx) {
+            match (*byte, source_id) {
                 (b'-', None) => {
-                    let idx = label as usize;
-                    source_idx = Some(idx);
+                    let id = label as usize;
+                    source_id = Some(id);
                 }
-                (b',', Some(source_idx)) => {
-                    insert_neighbor(&mut lights_neighbors, source_idx, label);
+                (b',', Some(source_id)) => {
+                    insert_neighbor(&mut lights_neighbors, source_id, label);
                 }
                 _ => {
                     return err_line();
                 }
             }
-            // reset for new accumulation
             label = 0;
         }
 
-        if let Some(source_idx) = source_idx
+        if let Some(source_id) = source_id
             && accumulating
             && label <= 2026
         {
-            insert_neighbor(&mut lights_neighbors, source_idx, label);
+            insert_neighbor(&mut lights_neighbors, source_id, label);
         } else {
             return Err(anyhow!("expected a neighbor at end of line: {line}"));
         }
@@ -105,8 +253,7 @@ fn parse_part_one(input: &str) -> anyhow::Result<Vec<Neighbors>> {
     Ok(lights_neighbors)
 }
 
-/// Breadth-first search through the lights.
-/// Starts at the edges and walks inwards.
+/// Breadth-first search. Finds the center light by searching inward from all boundary lights at once.
 fn bfs_center_light(lights_neighbors: Vec<Neighbors>) -> Option<u64> {
     let mut discovered = vec![false; lights_neighbors.len()];
     let mut work_queue = VecDeque::new();
@@ -119,35 +266,72 @@ fn bfs_center_light(lights_neighbors: Vec<Neighbors>) -> Option<u64> {
     }
 
     let mut last_light = None;
-    while let Some(idx) = work_queue.pop_front() {
-        let neighbors = &lights_neighbors[idx];
-        for &neigh_idx in neighbors.ids[..neighbors.len].iter() {
-            if !discovered[neigh_idx] {
-                work_queue.push_back(neigh_idx);
-                discovered[neigh_idx] = true;
+    while let Some(id) = work_queue.pop_front() {
+        let neighbors = &lights_neighbors[id];
+        for &neigh_id in neighbors.ids[..neighbors.len].iter() {
+            if !discovered[neigh_id] {
+                work_queue.push_back(neigh_id);
+                discovered[neigh_id] = true;
             }
         }
 
-        last_light = Some(idx as u64);
+        last_light = Some(id as u64);
     }
 
-    // breadth-first-search visits lights from the boundary inward,
-    // and only the center is in the final layer.
+    // Only the center light lies in the final layer of the breadth-first search.
     last_light
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_coords() {
+        let v = [(5, 5), (-5, -5), (0, 0), (1, -1)]
+            .iter()
+            .map(|&c| Coords::from(c))
+            .collect_vec();
+        let sum = v[0] + v[1];
+        assert_eq!(sum, Coords::from((0, 0)));
+        let sum = v[0] + v[2];
+        assert_eq!(sum, Coords::from((5, 5)));
+        let sum = v[0] + v[3];
+        assert_eq!(sum, Coords::from((6, 4)));
+        let sum = v[0] - v[3];
+        assert_eq!(sum, Coords::from((4, 6)));
+        let mult = v[0] * v[3];
+        assert_eq!(mult, Coords::from((5, -5)));
+        assert_eq!(mult.swap(), Coords::from((-5, 5)));
+        let mult = v[1] * v[3];
+        assert_eq!(mult, Coords::from((-5, 5)));
+        assert_eq!(mult.swap(), Coords::from((5, -5)));
+        let sum: Coords = v.into_iter().sum();
+        assert_eq!(sum, Coords::from((1, -1)));
+    }
+
+    #[test]
+    fn test_distances_from() {
+        let input = include_str!("../../data/examples/06.txt");
+        eprintln!("{input}");
+        let lights = parse_light_neighbor_map(input).unwrap();
+        let dists = distances_from(&lights, 3);
+        assert_eq!(dists[3], Some(0));
+
+        for i in [4, 7, 6] {
+            assert_eq!(dists[i], Some(2));
+        }
+        assert_eq!(dists[2], Some(4));
+        assert!(dists[0].is_none(), "{:?}", dists[0]);
+    }
 
     #[test]
     fn test_parser_final_neighbor() {
-        let lights = parse_part_one("7-18,0").unwrap();
+        let lights = parse_light_neighbor_map("7-18,0").unwrap();
         let source = &lights[7];
         assert_eq!(source.ids[..source.len], [18, 0]);
 
         for line in ["7", "7-", "7-18,", "7-2027", "7-2027,8"] {
-            assert!(parse_part_one(line).is_err(), "accepted {line:?}");
+            assert!(parse_light_neighbor_map(line).is_err(), "accepted {line:?}");
         }
     }
 
@@ -157,11 +341,13 @@ mod tests {
         assert_eq!(result, Some(6));
     }
 
-    /// 1  2  3  4  5
-    /// 6  7  8  9 10
-    ///11 12 13 14 15
-    ///16 17 18 19 20
-    ///21 22 23 24 25
+    /// ```text
+    ///  1  2  3  4  5
+    ///  6  7  8  9 10
+    /// 11 12 13 14 15
+    /// 16 17 18 19 20
+    /// 21 22 23 24 25
+    /// ```
     #[test]
     fn test_part_one_five_by_five() {
         // Lights are numbered 1 through 25, left to right across each row.
@@ -179,6 +365,6 @@ mod tests {
     #[test]
     fn test_part_two() {
         let result = part_two(&advent_of_code::template::read_file("examples", DAY));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(Coords::from((12, 22))));
     }
 }
