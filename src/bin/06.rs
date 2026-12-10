@@ -13,8 +13,17 @@ pub fn part_one(input: &str) -> Option<u64> {
     bfs_center_light(lights_neighbors)
 }
 
-/// Parses the light connections and returns `None` while part two is unfinished.
+/// Returns the coordinates of light 2026 after aligning the grid with lights 1, 2, and 3.
 pub fn part_two(input: &str) -> Option<Coords> {
+    locate_light(
+        input,
+        [(47, 30).into(), (29, 59).into(), (56, 35).into()],
+        2026,
+    )
+}
+
+/// Locates `light_id` using the known coordinates of lights 1, 2, and 3, in that order.
+fn locate_light(input: &str, target_coords: [Coords; 3], light_id: usize) -> Option<Coords> {
     let lights_neighbors = parse_light_neighbor_map(input).unwrap();
 
     let corners: [usize; 4] = lights_neighbors
@@ -25,6 +34,7 @@ pub fn part_two(input: &str) -> Option<Coords> {
 
     let start_corner = corners[0];
     let dists_to_start = distances_from(&lights_neighbors, start_corner);
+    // Either adjacent corner can define the positive x-axis of the temporary grid.
     let right_corner = *corners[1..]
         .iter()
         .min_by_key(|&&id| dists_to_start[id].expect("just computed"))?;
@@ -36,64 +46,48 @@ pub fn part_two(input: &str) -> Option<Coords> {
         .map(|id| get_coords(&dists_to_start, &dists_to_right, w, id).unwrap())
         .collect_array()?;
 
-    // TODO:
-    #[cfg(test)]
-    let targets = [(11, 20), (10, 22), (12, 20)];
-    #[cfg(not(test))]
-    let targets = [(47, 30), (29, 59), (56, 35)];
+    let origin_light_coords = get_coords(&dists_to_start, &dists_to_right, w, light_id).unwrap();
 
-    let anchors_target_coords: [Coords; 3] =
-        targets.into_iter().map(Coords::from).collect_array()?;
+    let (swap, dir) = find_orientation(
+        anchor_offset(&anchors_origin_coords),
+        anchor_offset(&target_coords),
+    )?;
 
-    let anchors_origin_paths = get_anchors_paths(&anchors_origin_coords)?;
-    let anchors_target_paths = get_anchors_paths(&anchors_target_coords)?;
+    let search_light = {
+        let current_offset_from1 = origin_light_coords - anchors_origin_coords[0];
+        let target_coords_1 = target_coords[0];
 
-    let directions = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
-    let mut desired_swap_and_dir = (false, Coords::from((1, 1)));
-    'swap: for swap in [false, true] {
-        'dir: for dir in directions {
+        target_coords_1 + current_offset_from1.transform(swap, dir)
+    };
+    Some(search_light)
+}
+
+/// Finds an axis swap and signs that map both offsets to their target offsets.
+fn find_orientation(
+    origin_offsets: [Coords; 2],
+    target_offsets: [Coords; 2],
+) -> Option<(bool, Coords)> {
+    const DIRS: [(i32, i32); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
+    for swap in [false, true] {
+        for dir in DIRS {
             let dir = dir.into();
-            for i in 0..3 {
-                let new_path = anchors_origin_paths[i].transform(swap, dir);
-                let target_path = anchors_target_paths[i];
-                if new_path != target_path {
-                    continue 'dir;
-                }
-                desired_swap_and_dir = (swap, dir);
-                continue;
+            if origin_offsets
+                .iter()
+                .zip(target_offsets)
+                .all(|(origin, target)| origin.transform(swap, dir) == target)
+            {
+                return Some((swap, dir));
             }
-            // if we finish we found the direction
-            break 'swap;
         }
     }
 
-    let search_light_new_coords = {
-        #[cfg(test)]
-        let target_id = 7;
-        #[cfg(not(test))]
-        let target_id = 2026;
-        let current_coords = get_coords(&dists_to_start, &dists_to_right, w, target_id).unwrap();
-        let current_path_from_1 = current_coords - anchors_origin_coords[0];
-        let (swap, dir) = desired_swap_and_dir;
-        let target_path_from_1 = current_path_from_1.transform(swap, dir);
-
-        let target_coords_1 = anchors_target_coords[0];
-        target_coords_1 + target_path_from_1
-    };
-
-    Some(search_light_new_coords)
+    None
 }
 
-fn get_anchors_paths(anchors_coords: &[Coords; 3]) -> Option<[Coords; 3]> {
-    anchors_coords
-        .iter()
-        .enumerate()
-        .flat_map(|(i, coords)| {
-            anchors_coords[i + 1..]
-                .iter()
-                .map(|other_coords| *other_coords - *coords)
-        })
-        .collect_array()
+/// Finds the offsets from the first anchor to the other two.
+fn anchor_offset(anchors_coords: &[Coords; 3]) -> [Coords; 2] {
+    let [a, b, c] = *anchors_coords;
+    [b - a, c - a]
 }
 
 fn get_coords(
@@ -109,6 +103,8 @@ fn get_coords(
     };
     let left = dist_for_id(dists_to_start, id)?;
     let right = dist_for_id(dists_to_right, id)?;
+    // The horizontal steps from the two corners add up to the width.
+    // Each distance also counts the same y vertical steps.
     let y = (left + right - width) / 2;
     let x = left - y;
 
@@ -127,7 +123,8 @@ fn distances_from(lights_neighbors: &[Neighbors], start_id: usize) -> Vec<Option
     while let Some(id) = work_queue.pop_front() {
         let dist = distances[id].expect("should be in distances");
         let neighbors = lights_neighbors[id];
-        for &n_id in neighbors.ids[..neighbors.len].iter() {
+        for &n_id in neighbors.ids[..usize::from(neighbors.len)].iter() {
+            let n_id = n_id as usize;
             let n_dist = &mut distances[n_id];
             if n_dist.is_some() {
                 continue;
@@ -140,7 +137,20 @@ fn distances_from(lights_neighbors: &[Neighbors], start_id: usize) -> Vec<Option
 }
 
 #[derive(
-    Debug, Display, Clone, Copy, Add, From, AddAssign, Sum, Sub, SubAssign, Mul, PartialEq, Eq,
+    Debug,
+    Default,
+    Display,
+    Clone,
+    Copy,
+    Add,
+    From,
+    AddAssign,
+    Sum,
+    Sub,
+    SubAssign,
+    Mul,
+    PartialEq,
+    Eq,
 )]
 #[from((i32, i32))]
 #[display("{x},{y}")]
@@ -166,14 +176,14 @@ impl Coords {
 /// Stores the labels of up to four lights wired directly to one light.
 #[derive(Default, Debug, Clone, Copy)]
 struct Neighbors {
-    ids: [usize; 4],
-    len: usize,
+    ids: [u16; 4],
+    len: u8,
 }
 
 impl Neighbors {
     /// Adds `id` if absent and returns whether it was added.
-    fn insert(&mut self, id: usize) -> bool {
-        if self.ids[..self.len].contains(&id) {
+    fn insert(&mut self, id: u16) -> bool {
+        if self.ids[..usize::from(self.len)].contains(&id) {
             return false;
         }
         self.insert_no_check(id);
@@ -181,29 +191,27 @@ impl Neighbors {
     }
 
     /// Appends `id` without checking for duplicates.
-    fn insert_no_check(&mut self, id: usize) {
-        self.ids[self.len] = id;
+    fn insert_no_check(&mut self, id: u16) {
+        self.ids[usize::from(self.len)] = id;
         self.len += 1;
     }
 }
 
 /// Records a wire between two lights in both neighbor lists.
-fn insert_neighbor(lights_neighbors: &mut [Neighbors], source_id: usize, neighbor_label: u64) {
-    let neigh_id = neighbor_label as usize;
-
-    if lights_neighbors[source_id].insert(neigh_id) {
+fn insert_neighbor(lights_neighbors: &mut [Neighbors], source_id: u16, neighbor_label: u16) {
+    if lights_neighbors[source_id as usize].insert(neighbor_label) {
         // A new connection is also missing from the other light's list.
-        lights_neighbors[neigh_id].insert_no_check(source_id);
+        lights_neighbors[neighbor_label as usize].insert_no_check(source_id);
     }
 }
 
 /// Parses the wiring diagram into neighbor lists indexed by light label.
 fn parse_light_neighbor_map(input: &str) -> anyhow::Result<Vec<Neighbors>> {
-    // Reserve one slot for each label from 0 through 2026.
+    // This input's labels fit in 0..=2026, so each label indexes its own neighbor list.
     let mut lights_neighbors: Vec<Neighbors> = vec![Neighbors::default(); 2027];
 
     for line in input.trim().lines() {
-        let mut label = 0u64;
+        let mut label = 0u16;
         let mut accumulating = false;
         let mut source_id = None;
         for byte in line.as_bytes().iter() {
@@ -211,24 +219,21 @@ fn parse_light_neighbor_map(input: &str) -> anyhow::Result<Vec<Neighbors>> {
 
             if byte.is_ascii_digit() {
                 accumulating = true;
-                label = label
-                    .checked_mul(10)
-                    .and_then(|label| label.checked_add((byte - b'0') as u64))
-                    .ok_or_else(|| anyhow!("u64 overflow"))?;
-
+                label = label * 10 + (byte - b'0') as u16;
+                if label > 2026 {
+                    return err_line();
+                }
                 continue;
             }
 
-            if !accumulating || label > 2026 {
+            if !accumulating {
                 return err_line();
             }
-
             // The separator determines whether the label names the source or a neighbor.
             accumulating = false;
             match (*byte, source_id) {
                 (b'-', None) => {
-                    let id = label as usize;
-                    source_id = Some(id);
+                    source_id = Some(label);
                 }
                 (b',', Some(source_id)) => {
                     insert_neighbor(&mut lights_neighbors, source_id, label);
@@ -242,7 +247,6 @@ fn parse_light_neighbor_map(input: &str) -> anyhow::Result<Vec<Neighbors>> {
 
         if let Some(source_id) = source_id
             && accumulating
-            && label <= 2026
         {
             insert_neighbor(&mut lights_neighbors, source_id, label);
         } else {
@@ -253,7 +257,7 @@ fn parse_light_neighbor_map(input: &str) -> anyhow::Result<Vec<Neighbors>> {
     Ok(lights_neighbors)
 }
 
-/// Breadth-first search. Finds the center light by searching inward from all boundary lights at once.
+/// Finds the center of the odd square grid by searching inward from all boundary lights at once.
 fn bfs_center_light(lights_neighbors: Vec<Neighbors>) -> Option<u64> {
     let mut discovered = vec![false; lights_neighbors.len()];
     let mut work_queue = VecDeque::new();
@@ -268,7 +272,8 @@ fn bfs_center_light(lights_neighbors: Vec<Neighbors>) -> Option<u64> {
     let mut last_light = None;
     while let Some(id) = work_queue.pop_front() {
         let neighbors = &lights_neighbors[id];
-        for &neigh_id in neighbors.ids[..neighbors.len].iter() {
+        for &neigh_id in neighbors.ids[..usize::from(neighbors.len)].iter() {
+            let neigh_id = neigh_id as usize;
             if !discovered[neigh_id] {
                 work_queue.push_back(neigh_id);
                 discovered[neigh_id] = true;
@@ -328,9 +333,16 @@ mod tests {
     fn test_parser_final_neighbor() {
         let lights = parse_light_neighbor_map("7-18,0").unwrap();
         let source = &lights[7];
-        assert_eq!(source.ids[..source.len], [18, 0]);
+        assert_eq!(source.ids[..usize::from(source.len)], [18, 0]);
 
-        for line in ["7", "7-", "7-18,", "7-2027", "7-2027,8"] {
+        for line in [
+            "7",
+            "7-",
+            "7-18,",
+            "7-2027",
+            "7-2027,8",
+            "7-18446744073709551616",
+        ] {
             assert!(parse_light_neighbor_map(line).is_err(), "accepted {line:?}");
         }
     }
@@ -364,7 +376,11 @@ mod tests {
 
     #[test]
     fn test_part_two() {
-        let result = part_two(&advent_of_code::template::read_file("examples", DAY));
+        let result = locate_light(
+            &advent_of_code::template::read_file("examples", DAY),
+            [(11, 20).into(), (10, 22).into(), (12, 20).into()],
+            7,
+        );
         assert_eq!(result, Some(Coords::from((12, 22))));
     }
 }
