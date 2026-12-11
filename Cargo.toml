@@ -48,4 +48,6 @@ derive_more = { version = "2.1.1", features = [
     "mul",
     "sum",
     "from",
+    "deref",
+    "deref_mut",
 ] }
