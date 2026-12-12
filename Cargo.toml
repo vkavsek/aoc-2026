@@ -32,15 +32,13 @@ tinyjson = "2.5"
 
 # Solution dependencies
 fastrand = "2"
-regex = "1"
-indexmap = "2"
 rapidhash = "4"
 itertools = "0.15"
 anyhow = "1"
-# Multithreading
+# regex = "1"
+# indexmap = "2"
 # parking_lot = "0.13"
 rayon = "1"
-dashmap = { version = "6", features = ["rayon"] }
 derive_more = { version = "2.1.1", features = [
     "display",
     "add",
@@ -50,4 +48,5 @@ derive_more = { version = "2.1.1", features = [
     "from",
     "deref",
     "deref_mut",
+    "not",
 ] }

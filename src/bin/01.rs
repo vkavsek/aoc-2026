@@ -1,5 +1,6 @@
 use itertools::Itertools;
-use rapidhash::{HashMapExt, RapidHashMap};
+use rapidhash::HashMapExt;
+use rapidhash::fast::RapidHashMap;
 
 advent_of_code::solution!(1);
 

@@ -1,7 +1,8 @@
 use std::str::FromStr;
 
 use anyhow::anyhow;
-use rapidhash::{HashSetExt, RapidHashSet};
+use rapidhash::HashSetExt;
+use rapidhash::fast::RapidHashSet;
 
 advent_of_code::solution!(5);
 

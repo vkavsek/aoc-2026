@@ -1,4 +1,4 @@
-use rapidhash::RapidHashMap;
+use rapidhash::fast::RapidHashMap;
 
 advent_of_code::solution!(2);
 
