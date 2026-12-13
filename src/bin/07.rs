@@ -5,8 +5,8 @@ use anyhow::anyhow;
 use derive_more::Display;
 use derive_more::derive::{Add, AddAssign, From, Mul, Sub, SubAssign, Sum};
 use itertools::Itertools;
-use rapidhash::fast::{RapidHashMap, RapidHashSet};
-use rapidhash::{HashMapExt, HashSetExt};
+use rapidhash::HashMapExt;
+use rapidhash::fast::RapidHashMap;
 
 advent_of_code::solution!(7);
 
@@ -93,126 +93,6 @@ impl<'s> InstructionTable<'s> {
                     .between(&self.search_recursive(b)?),
             ),
         }
-    }
-}
-
-#[derive(Debug)]
-struct InstructionTableAdv<'s>(RapidHashMap<&'s str, Vec<Instruction<'s>>>);
-impl<'s> InstructionTableAdv<'s> {
-    fn new() -> Self {
-        InstructionTableAdv(RapidHashMap::new())
-    }
-
-    fn insert_line(
-        &mut self,
-        endpoint_pairs_to_mid: &mut RapidHashMap<(&'s str, &'s str), &'s str>,
-        end_midpoint_pairs: &mut RapidHashMap<(&'s str, &'s str), &'s str>,
-        line: &'s str,
-    ) {
-        let (id, instruction) = line.split_once(' ').unwrap();
-        let clue = Instruction::parse(instruction).expect("invalid instruction");
-
-        match clue {
-            Instruction::Offset { offs, from } => {
-                self.0.entry(from).or_default().push(Instruction::Offset {
-                    offs: -offs,
-                    from: id,
-                });
-            }
-            Instruction::Between { a, b } => {
-                let (a, b) = if a > b { (b, a) } else { (a, b) };
-                if let Some(midpoint) = endpoint_pairs_to_mid.get(&(a, b)) {
-                    self.0
-                        .entry(midpoint)
-                        .or_default()
-                        .push(Instruction::Offset {
-                            offs: Coords::from((0, 0)),
-                            from: id,
-                        });
-                    self.0.entry(id).or_default().push(Instruction::Offset {
-                        offs: Coords::from((0, 0)),
-                        from: midpoint,
-                    });
-                } else {
-                    endpoint_pairs_to_mid.insert((a, b), id);
-                }
-                if let Some(&other_end) = end_midpoint_pairs.get(&(id, a)) {
-                    // we found midpoint + endpoint with a different destination
-                    // other_end == b
-                    self.0
-                        .entry(other_end)
-                        .or_default()
-                        .push(Instruction::Offset {
-                            offs: Coords::from((0, 0)),
-                            from: b,
-                        });
-                    self.0.entry(b).or_default().push(Instruction::Offset {
-                        offs: Coords::from((0, 0)),
-                        from: other_end,
-                    });
-                } else {
-                    end_midpoint_pairs.insert((id, a), b);
-                }
-                if let Some(&other_end) = end_midpoint_pairs.get(&(id, b)) {
-                    self.0
-                        .entry(other_end)
-                        .or_default()
-                        .push(Instruction::Offset {
-                            offs: Coords::from((0, 0)),
-                            from: a,
-                        });
-                    self.0.entry(a).or_default().push(Instruction::Offset {
-                        offs: Coords::from((0, 0)),
-                        from: other_end,
-                    });
-                } else {
-                    end_midpoint_pairs.insert((id, b), a);
-                }
-            }
-            _ => {}
-        };
-
-        self.0.entry(id).or_default().push(clue);
-    }
-
-    fn search(&self, identifier: &str) -> Option<Coords> {
-        let mut active = RapidHashSet::new();
-        self.search_recursive(identifier, &mut active)
-    }
-
-    fn search_recursive(
-        &self,
-        identifier: &'s str,
-        active: &mut RapidHashSet<&'s str>,
-    ) -> Option<Coords> {
-        if !active.insert(identifier) {
-            return None;
-        }
-        let mut result = None;
-        if let Some(instrs) = self.0.get(&identifier) {
-            for inst in instrs {
-                let candidate = match inst {
-                    Instruction::Pos(coords) => Some(*coords),
-                    Instruction::Offset { offs, from } => self
-                        .search_recursive(from, active)
-                        .map(|coords| coords + *offs),
-                    Instruction::Between { a, b } => self
-                        .search_recursive(a, active)
-                        .and_then(|a| self.search_recursive(b, active).map(|b| a.between(&b))),
-                };
-
-                match candidate {
-                    None => continue,
-                    Some(coords) => {
-                        result = Some(coords);
-                        break;
-                    }
-                }
-            }
-        }
-        active.remove(identifier);
-
-        result
     }
 }
 
@@ -453,35 +333,6 @@ mod tests {
     fn test_part_two_known_midpoint_and_endpoint_offset() {
         let input = "M is at 8,6\nM is between X and B\nB is +4,+0 from X";
         assert_eq!(part_two(input), Some(Coords::from((6, 6))));
-    }
-
-    #[test]
-    fn test_part_two_shared_midpoint() {
-        let mut table = InstructionTableAdv::new();
-        let mut ends_to_mids = RapidHashMap::new();
-        let mut mid_end_to_end = RapidHashMap::new();
-        for line in [
-            "M is between A and B",
-            "N is between B and A",
-            "M is at 8,6",
-        ] {
-            table.insert_line(&mut ends_to_mids, &mut mid_end_to_end, line);
-        }
-
-        assert_eq!(table.search("N"), Some(Coords::from((8, 6))));
-
-        let mut table = InstructionTableAdv::new();
-        let mut ends_to_mids = RapidHashMap::new();
-        let mut mid_end_to_end = RapidHashMap::new();
-        for line in [
-            "M is between A and B",
-            "M is between A and X",
-            "B is at 8,6",
-        ] {
-            table.insert_line(&mut ends_to_mids, &mut mid_end_to_end, line);
-        }
-
-        assert_eq!(table.search("X"), Some(Coords::from((8, 6))));
     }
 
     #[test]
