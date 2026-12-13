@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
 use std::ops::Neg;
 
 use anyhow::anyhow;
 use derive_more::Display;
 use derive_more::derive::{Add, AddAssign, From, Mul, Sub, SubAssign, Sum};
+use itertools::Itertools;
 use rapidhash::fast::{RapidHashMap, RapidHashSet};
 use rapidhash::{HashMapExt, HashSetExt};
 
@@ -18,13 +20,51 @@ pub fn part_one(input: &str) -> Option<Coords> {
 }
 
 pub fn part_two(input: &str) -> Option<Coords> {
-    let mut instruction_table = InstructionTableAdv::new();
-    let mut endpoints_to_midpoints = RapidHashMap::new();
-    for line in input.trim().lines() {
-        instruction_table.insert_line(&mut endpoints_to_midpoints, line);
+    let mut equations: Vec<Equation> = input
+        .trim()
+        .lines()
+        .map(|line| {
+            let (id, instr) = line.split_once(' ').unwrap();
+            Equation::from_instruction(id, Instruction::parse(instr).unwrap())
+        })
+        .collect();
+
+    let variables = equations
+        .iter()
+        .flat_map(|eq| eq.coefficients.keys())
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let mut pivots = Vec::with_capacity(variables.len());
+
+    // Forward elimination
+    let mut pivot_idx = 0;
+    for var in variables {
+        let rest = &mut equations[pivot_idx..];
+        if let Some(pos) = rest.iter().position(|eq| eq.coefficients.contains_key(var)) {
+            rest.swap(0, pos);
+            let (pivot, others) = rest.split_first_mut().expect("guaranteed by 'pos'");
+            for equation in others.iter_mut() {
+                equation.eliminate(pivot, var);
+            }
+            pivots.push(var);
+            pivot_idx += 1;
+        }
     }
 
-    instruction_table.search("X")
+    // Backward substitution
+    for (idx, var) in pivots.iter().copied().enumerate().rev() {
+        let rest = &mut equations[..=idx];
+        if let Some((pivot, others)) = rest.split_last_mut() {
+            for equation in others.iter_mut() {
+                equation.eliminate(pivot, var);
+            }
+        }
+    }
+
+    equations
+        .iter()
+        .filter_map(|eq| eq.solved())
+        .find_map(|(id, pos)| (id == "X").then_some(pos))
 }
 
 // ###################################
@@ -52,7 +92,6 @@ impl<'s> InstructionTable<'s> {
                 self.search_recursive(a)?
                     .between(&self.search_recursive(b)?),
             ),
-            _ => unreachable!("Instruction::Endpoint is not inserted for part 1"),
         }
     }
 }
@@ -66,7 +105,8 @@ impl<'s> InstructionTableAdv<'s> {
 
     fn insert_line(
         &mut self,
-        end_to_mids_map: &mut RapidHashMap<(&'s str, &'s str), &'s str>,
+        endpoint_pairs_to_mid: &mut RapidHashMap<(&'s str, &'s str), &'s str>,
+        end_midpoint_pairs: &mut RapidHashMap<(&'s str, &'s str), &'s str>,
         line: &'s str,
     ) {
         let (id, instruction) = line.split_once(' ').unwrap();
@@ -81,11 +121,7 @@ impl<'s> InstructionTableAdv<'s> {
             }
             Instruction::Between { a, b } => {
                 let (a, b) = if a > b { (b, a) } else { (a, b) };
-                if let Some(&midpoint) = end_to_mids_map.get(&(a, b)) {
-                    self.0.entry(id).or_default().push(Instruction::Offset {
-                        offs: Coords::from((0, 0)),
-                        from: midpoint,
-                    });
+                if let Some(midpoint) = endpoint_pairs_to_mid.get(&(a, b)) {
                     self.0
                         .entry(midpoint)
                         .or_default()
@@ -93,19 +129,45 @@ impl<'s> InstructionTableAdv<'s> {
                             offs: Coords::from((0, 0)),
                             from: id,
                         });
+                    self.0.entry(id).or_default().push(Instruction::Offset {
+                        offs: Coords::from((0, 0)),
+                        from: midpoint,
+                    });
                 } else {
-                    end_to_mids_map.insert((a, b), id);
+                    endpoint_pairs_to_mid.insert((a, b), id);
                 }
-                let instr_a = Instruction::Endpoint {
-                    midpoint: id,
-                    other_endpoint: b,
-                };
-                let instr_b = Instruction::Endpoint {
-                    midpoint: id,
-                    other_endpoint: a,
-                };
-                self.0.entry(a).or_default().push(instr_a);
-                self.0.entry(b).or_default().push(instr_b);
+                if let Some(&other_end) = end_midpoint_pairs.get(&(id, a)) {
+                    // we found midpoint + endpoint with a different destination
+                    // other_end == b
+                    self.0
+                        .entry(other_end)
+                        .or_default()
+                        .push(Instruction::Offset {
+                            offs: Coords::from((0, 0)),
+                            from: b,
+                        });
+                    self.0.entry(b).or_default().push(Instruction::Offset {
+                        offs: Coords::from((0, 0)),
+                        from: other_end,
+                    });
+                } else {
+                    end_midpoint_pairs.insert((id, a), b);
+                }
+                if let Some(&other_end) = end_midpoint_pairs.get(&(id, b)) {
+                    self.0
+                        .entry(other_end)
+                        .or_default()
+                        .push(Instruction::Offset {
+                            offs: Coords::from((0, 0)),
+                            from: a,
+                        });
+                    self.0.entry(a).or_default().push(Instruction::Offset {
+                        offs: Coords::from((0, 0)),
+                        from: other_end,
+                    });
+                } else {
+                    end_midpoint_pairs.insert((id, b), a);
+                }
             }
             _ => {}
         };
@@ -137,15 +199,6 @@ impl<'s> InstructionTableAdv<'s> {
                     Instruction::Between { a, b } => self
                         .search_recursive(a, active)
                         .and_then(|a| self.search_recursive(b, active).map(|b| a.between(&b))),
-                    Instruction::Endpoint {
-                        midpoint,
-                        other_endpoint,
-                    } => self
-                        .search_recursive(midpoint, active)
-                        .and_then(|midpoint| {
-                            self.search_recursive(other_endpoint, active)
-                                .map(|ot_endpoint| midpoint + (midpoint - ot_endpoint))
-                        }),
                 };
 
                 match candidate {
@@ -163,21 +216,129 @@ impl<'s> InstructionTableAdv<'s> {
     }
 }
 
+/// The equations are:
+/// Pos -> M is at 8,6 -> M = (8, 6)
+/// Offset -> B is +4,+0 from X -> B - X = (4, 0)
+/// Between -> M is between A and B -> A + B - 2M = (0, 0)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Equation<'s> {
+    coefficients: RapidHashMap<&'s str, i32>,
+    rhs: Coords,
+}
+impl<'s> Equation<'s> {
+    fn from_instruction(id: &'s str, instruction: Instruction<'s>) -> Self {
+        let mut coefficients = RapidHashMap::new();
+        match instruction {
+            Instruction::Pos(coords) => {
+                coefficients.insert(id, 1);
+                Self {
+                    coefficients,
+                    rhs: coords,
+                }
+            }
+            Instruction::Offset { offs, from } => {
+                coefficients.insert(id, 1);
+                coefficients.insert(from, -1);
+                Self {
+                    coefficients,
+                    rhs: offs,
+                }
+            }
+            Instruction::Between { a, b } => {
+                coefficients.insert(a, 1);
+                coefficients.insert(b, 1);
+                coefficients.insert(id, -2);
+                Self {
+                    coefficients,
+                    rhs: Coords::from((0, 0)),
+                }
+            }
+        }
+    }
+    /// let E1 = self; let E2 = other;
+    /// let p = signed coefficient of variable in E1;
+    /// let q = signed coefficient of variable in E2;
+    /// let E3 = qE1 - pE2;
+    /// qp - pq = 0
+    fn eliminate(&mut self, other: &Self, variable: &str) -> bool {
+        if let Some(p) = self.coefficients.get(variable).copied()
+            && let Some(q) = other.coefficients.get(variable).copied()
+        {
+            for (&k, v) in self.coefficients.iter_mut() {
+                let other_v = other.coefficients.get(k).copied().unwrap_or_default();
+                *v = q
+                    .checked_mul(*v)
+                    .unwrap()
+                    .checked_sub(p.checked_mul(other_v).unwrap())
+                    .unwrap();
+            }
+            for (&other_k, other_v) in other.coefficients.iter() {
+                self.coefficients
+                    .entry(other_k)
+                    .or_insert_with(|| 0i32.checked_sub(p).unwrap().checked_mul(*other_v).unwrap());
+            }
+            self.coefficients.retain(|_, v| *v != 0);
+
+            self.rhs.x = q
+                .checked_mul(self.rhs.x)
+                .unwrap()
+                .checked_sub(p.checked_mul(other.rhs.x).unwrap())
+                .unwrap();
+            self.rhs.y = q
+                .checked_mul(self.rhs.y)
+                .unwrap()
+                .checked_sub(p.checked_mul(other.rhs.y).unwrap())
+                .unwrap();
+
+            // normalize with GCD
+            let mut divisor = self
+                .coefficients
+                .values()
+                .copied()
+                .chain([self.rhs.x, self.rhs.y])
+                .fold(0, gcd);
+            if self.coefficients.iter().all(|(_, v)| v.is_negative()) {
+                divisor = -divisor;
+            }
+            if ![0, 1].contains(&divisor) {
+                for coefficient in self.coefficients.values_mut() {
+                    *coefficient /= divisor;
+                }
+                self.rhs.x /= divisor;
+                self.rhs.y /= divisor;
+            }
+
+            true
+        } else {
+            false
+        }
+    }
+
+    fn solved(&self) -> Option<(&'s str, Coords)> {
+        let [(&k, &v)] = self.coefficients.iter().collect_array()?;
+
+        (v == 1).then_some((k, self.rhs))
+    }
+}
+
+/// Returns a nonnegative greatest common divisor of a & b.
+/// Panics if any of the values is i32::MIN
+fn gcd(a: i32, b: i32) -> i32 {
+    if [a, b].contains(&i32::MIN) {
+        panic!("GCD with i32::MIN");
+    }
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Instruction<'s> {
     Pos(Coords),
-    Offset {
-        offs: Coords,
-        from: &'s str,
-    },
-    Between {
-        a: &'s str,
-        b: &'s str,
-    },
-    Endpoint {
-        midpoint: &'s str,
-        other_endpoint: &'s str,
-    },
+    Offset { offs: Coords, from: &'s str },
+    Between { a: &'s str, b: &'s str },
 }
 impl<'s> Instruction<'s> {
     fn parse(s: &'s str) -> Result<Self, anyhow::Error> {
@@ -289,30 +450,101 @@ mod tests {
     }
 
     #[test]
+    fn test_part_two_known_midpoint_and_endpoint_offset() {
+        let input = "M is at 8,6\nM is between X and B\nB is +4,+0 from X";
+        assert_eq!(part_two(input), Some(Coords::from((6, 6))));
+    }
+
+    #[test]
     fn test_part_two_shared_midpoint() {
         let mut table = InstructionTableAdv::new();
         let mut ends_to_mids = RapidHashMap::new();
+        let mut mid_end_to_end = RapidHashMap::new();
         for line in [
             "M is between A and B",
             "N is between B and A",
             "M is at 8,6",
         ] {
-            table.insert_line(&mut ends_to_mids, line);
+            table.insert_line(&mut ends_to_mids, &mut mid_end_to_end, line);
         }
 
         assert_eq!(table.search("N"), Some(Coords::from((8, 6))));
 
         let mut table = InstructionTableAdv::new();
         let mut ends_to_mids = RapidHashMap::new();
+        let mut mid_end_to_end = RapidHashMap::new();
         for line in [
             "M is between A and B",
             "M is between A and X",
             "B is at 8,6",
         ] {
-            table.insert_line(&mut ends_to_mids, line);
+            table.insert_line(&mut ends_to_mids, &mut mid_end_to_end, line);
         }
 
         assert_eq!(table.search("X"), Some(Coords::from((8, 6))));
+    }
+
+    #[test]
+    fn test_eliminate_midpoint_and_offset() {
+        let mut position = Equation {
+            coefficients: RapidHashMap::from_iter([("M", 1)]),
+            rhs: Coords::from((8, 6)),
+        };
+        let midpoint = Equation {
+            coefficients: RapidHashMap::from_iter([("X", 1), ("B", 1), ("M", -2)]),
+            rhs: Coords::from((0, 0)),
+        };
+        let mut offset = Equation {
+            coefficients: RapidHashMap::from_iter([("B", 1), ("X", -1)]),
+            rhs: Coords::from((4, 0)),
+        };
+
+        // Eliminating M gives X + B = (16, 12).
+        assert!(position.eliminate(&midpoint, "M"));
+        assert_eq!(
+            position.coefficients,
+            RapidHashMap::from_iter([("X", 1), ("B", 1)])
+        );
+        assert_eq!(position.rhs, Coords::from((16, 12)));
+
+        // Eliminating B gives -2X = (-12, -12) before normalization.
+        assert!(offset.eliminate(&position, "B"));
+        assert_eq!(offset.coefficients, RapidHashMap::from_iter([("X", 1)]));
+        assert_eq!(offset.rhs, Coords::from((6, 6)));
+    }
+
+    #[test]
+    fn test_gcd() {
+        let d = gcd(481, 299);
+        assert_eq!(d, 13);
+    }
+
+    #[test]
+    fn test_solved() {
+        let mut coefficients = RapidHashMap::new();
+        coefficients.insert("X", 1);
+        let e = Equation {
+            coefficients,
+            rhs: Coords::from((8, 6)),
+        };
+        assert_eq!(e.solved(), Some(("X", Coords::from((8, 6)))));
+
+        let mut coefficients = RapidHashMap::new();
+        coefficients.insert("X", 1);
+        coefficients.insert("B", 1);
+        let e = Equation {
+            coefficients,
+            rhs: Coords::from((8, 6)),
+        };
+        assert_eq!(e.solved(), None);
+
+        let mut coefficients = RapidHashMap::new();
+        coefficients.insert("X", 3);
+        let e = Equation {
+            coefficients,
+            rhs: Coords::from((8, 6)),
+        };
+        assert_eq!(e.solved(), None);
     }
 
     #[test]
