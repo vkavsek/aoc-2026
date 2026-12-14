@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ops::Neg;
 
 use anyhow::anyhow;
@@ -7,8 +7,11 @@ use derive_more::derive::{Add, AddAssign, From, Mul, Sub, SubAssign, Sum};
 use itertools::Itertools;
 use rapidhash::HashMapExt;
 use rapidhash::fast::RapidHashMap;
+use smallvec::SmallVec;
 
 advent_of_code::solution!(7);
+
+const X: &str = "X";
 
 pub fn part_one(input: &str) -> Option<Coords> {
     let mut instruction_table = InstructionTable::new();
@@ -19,52 +22,59 @@ pub fn part_one(input: &str) -> Option<Coords> {
     instruction_table.search_recursive("SHOVEL")
 }
 
+// https://textbooks.math.gatech.edu/ila/row-reduction.html
 pub fn part_two(input: &str) -> Option<Coords> {
-    let mut equations: Vec<Equation> = input
+    let mut index: InvertedIndex = BTreeMap::new();
+    let mut equations = input
         .trim()
         .lines()
-        .map(|line| {
+        .enumerate()
+        .map(|(i, line)| {
             let (id, instr) = line.split_once(' ').unwrap();
-            Equation::from_instruction(id, Instruction::parse(instr).unwrap())
+            let eq = Equation::from_instruction(id, Instruction::parse(instr).unwrap());
+            for name in eq
+                .coefficients
+                .iter()
+                .filter_map(|&(name, _)| (name != X).then_some(name))
+            {
+                index
+                    .entry(name)
+                    .or_default()
+                    .push(u16::try_from(i).unwrap());
+            }
+            Some(eq)
         })
-        .collect();
-
-    let variables = equations
-        .iter()
-        .flat_map(|eq| eq.coefficients.keys())
-        .copied()
-        .collect::<BTreeSet<_>>();
-    let mut pivots = Vec::with_capacity(variables.len());
+        .collect_vec();
 
     // Forward elimination
-    let mut pivot_idx = 0;
-    for var in variables {
-        let rest = &mut equations[pivot_idx..];
-        if let Some(pos) = rest.iter().position(|eq| eq.coefficients.contains_key(var)) {
-            rest.swap(0, pos);
-            let (pivot, others) = rest.split_first_mut().expect("guaranteed by 'pos'");
-            for equation in others.iter_mut() {
-                equation.eliminate(pivot, var);
-            }
-            pivots.push(var);
-            pivot_idx += 1;
-        }
-    }
+    while let Some((var, indices)) = index.pop_first() {
+        let mut candidates = indices.into_iter();
+        let Some(pivot_idx) = candidates.find(|&i| {
+            equations[i as usize]
+                .as_ref()
+                .is_some_and(|eq| eq.coefficients.iter().any(|&(name, _)| name == var))
+        }) else {
+            continue;
+        };
 
-    // Backward substitution
-    for (idx, var) in pivots.iter().copied().enumerate().rev() {
-        let rest = &mut equations[..=idx];
-        if let Some((pivot, others)) = rest.split_last_mut() {
-            for equation in others.iter_mut() {
-                equation.eliminate(pivot, var);
-            }
-        }
+        let pivot = equations[pivot_idx as usize].take().unwrap();
+
+        pivot.eliminate_from(var, &mut equations, candidates, &mut index);
     }
+    // Row Echelon Form
+    //  A   B   C   X  | RHS
+    // ---------------------
+    //  1   2   0   3  | 20
+    //  0   1   4   2  | 14
+    //  0   0   1   3  | 11
+    //  0   0   0   1  |  3
+    // Backward elimination not needed
 
     equations
         .iter()
+        .flatten()
         .filter_map(|eq| eq.solved())
-        .find_map(|(id, pos)| (id == "X").then_some(pos))
+        .find_map(|(id, pos)| (id == X).then_some(pos))
 }
 
 // ###################################
@@ -96,108 +106,134 @@ impl<'s> InstructionTable<'s> {
     }
 }
 
+type InvertedIndex<'s> = BTreeMap<&'s str, SmallVec<[u16; 8]>>;
+
 /// The equations are:
 /// Pos -> M is at 8,6 -> M = (8, 6)
 /// Offset -> B is +4,+0 from X -> B - X = (4, 0)
 /// Between -> M is between A and B -> A + B - 2M = (0, 0)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Equation<'s> {
-    coefficients: RapidHashMap<&'s str, i32>,
+    coefficients: SmallVec<[(&'s str, i32); 4]>,
     rhs: Coords,
 }
 impl<'s> Equation<'s> {
     fn from_instruction(id: &'s str, instruction: Instruction<'s>) -> Self {
-        let mut coefficients = RapidHashMap::new();
-        match instruction {
+        let mut coefficients = SmallVec::new();
+        let rhs = match instruction {
             Instruction::Pos(coords) => {
-                coefficients.insert(id, 1);
-                Self {
-                    coefficients,
-                    rhs: coords,
-                }
+                coefficients.push((id, 1));
+                coords
             }
             Instruction::Offset { offs, from } => {
-                coefficients.insert(id, 1);
-                coefficients.insert(from, -1);
-                Self {
-                    coefficients,
-                    rhs: offs,
-                }
+                coefficients.push((id, 1));
+                coefficients.push((from, -1));
+                offs
             }
             Instruction::Between { a, b } => {
-                coefficients.insert(a, 1);
-                coefficients.insert(b, 1);
-                coefficients.insert(id, -2);
-                Self {
-                    coefficients,
-                    rhs: Coords::from((0, 0)),
-                }
+                coefficients.push((a, 1));
+                coefficients.push((b, 1));
+                coefficients.push((id, -2));
+                Coords::from((0, 0))
             }
-        }
+        };
+
+        Self { coefficients, rhs }
     }
-    /// let E1 = self; let E2 = other;
-    /// let p = signed coefficient of variable in E1;
-    /// let q = signed coefficient of variable in E2;
+
+    /// Eliminate a variable from 'equations' using self as a pivot.
+    ///
+    /// for every equation in 'equations'
+    /// let E1 = equation; let E2 = self;
+    /// let p = signed coefficient of 'variable' in E1;
+    /// let q = signed coefficient of 'variable' in E2;
     /// let E3 = qE1 - pE2;
     /// qp - pq = 0
-    fn eliminate(&mut self, other: &Self, variable: &str) -> bool {
-        if let Some(p) = self.coefficients.get(variable).copied()
-            && let Some(q) = other.coefficients.get(variable).copied()
-        {
-            for (&k, v) in self.coefficients.iter_mut() {
-                let other_v = other.coefficients.get(k).copied().unwrap_or_default();
-                *v = q
-                    .checked_mul(*v)
-                    .unwrap()
-                    .checked_sub(p.checked_mul(other_v).unwrap())
-                    .unwrap();
-            }
-            for (&other_k, other_v) in other.coefficients.iter() {
-                self.coefficients
-                    .entry(other_k)
-                    .or_insert_with(|| 0i32.checked_sub(p).unwrap().checked_mul(*other_v).unwrap());
-            }
-            self.coefficients.retain(|_, v| *v != 0);
+    fn eliminate_from(
+        &self,
+        variable: &str,
+        equations: &mut [Option<Self>],
+        candidate_indices: impl Iterator<Item = u16>,
+        inverted_index: &mut InvertedIndex<'s>,
+    ) {
+        let name_to_coefficient = |(name, c): (&str, i32)| (name == variable).then_some(c);
+        let q = self
+            .coefficients
+            .iter()
+            .copied()
+            .find_map(name_to_coefficient)
+            .expect("pivot must contain the elim variable!");
 
-            self.rhs.x = q
-                .checked_mul(self.rhs.x)
-                .unwrap()
-                .checked_sub(p.checked_mul(other.rhs.x).unwrap())
-                .unwrap();
-            self.rhs.y = q
-                .checked_mul(self.rhs.y)
-                .unwrap()
-                .checked_sub(p.checked_mul(other.rhs.y).unwrap())
-                .unwrap();
-
-            // normalize with GCD
-            let mut divisor = self
+        for i in candidate_indices {
+            let Some(equation) = &mut equations[i as usize] else {
+                continue;
+            };
+            let Some(p) = equation
                 .coefficients
-                .values()
+                .iter()
                 .copied()
-                .chain([self.rhs.x, self.rhs.y])
-                .fold(0, gcd);
-            if self.coefficients.iter().all(|(_, v)| v.is_negative()) {
-                divisor = -divisor;
-            }
-            if ![0, 1].contains(&divisor) {
-                for coefficient in self.coefficients.values_mut() {
-                    *coefficient /= divisor;
-                }
-                self.rhs.x /= divisor;
-                self.rhs.y /= divisor;
-            }
+                .find_map(name_to_coefficient)
+            else {
+                continue;
+            };
 
-            true
-        } else {
-            false
+            for (_, coefficient) in equation.coefficients.iter_mut() {
+                *coefficient *= q;
+            }
+            for &(name, pivot_coefficient) in self.coefficients.iter() {
+                let scaled_pivot_coef = pivot_coefficient * p;
+                let coefficient =
+                    equation
+                        .coefficients
+                        .iter_mut()
+                        .find_map(|(other_name, coefficient)| {
+                            (*other_name == name).then_some(coefficient)
+                        });
+                match coefficient {
+                    Some(coefficient) => *coefficient -= scaled_pivot_coef,
+                    None => {
+                        if name != X {
+                            inverted_index.entry(name).or_default().push(i);
+                        }
+                        equation.coefficients.push((name, -scaled_pivot_coef));
+                    }
+                }
+            }
+            equation.coefficients.retain(|(_, c)| *c != 0);
+
+            // Eliminate variable using: equation = equation * q - self * p
+            equation.rhs = equation.rhs * q - self.rhs * p;
+            // normalize with GCD
+            equation.normalize();
         }
+    }
+
+    /// Tries to normalize the equation using GCD.
+    /// If it can't find a valid GCD it does nothing.
+    fn normalize(&mut self) {
+        let mut divisor = self
+            .coefficients
+            .iter()
+            .map(|&(_, c)| c)
+            .chain([self.rhs.x, self.rhs.y])
+            .fold(0, gcd);
+        if self.coefficients.iter().all(|&(_, v)| v.is_negative()) {
+            divisor = -divisor;
+        }
+        if [0, 1].contains(&divisor) {
+            return;
+        }
+        for (_, coefficient) in self.coefficients.iter_mut() {
+            *coefficient /= divisor;
+        }
+        self.rhs.x /= divisor;
+        self.rhs.y /= divisor;
     }
 
     fn solved(&self) -> Option<(&'s str, Coords)> {
-        let [(&k, &v)] = self.coefficients.iter().collect_array()?;
+        let [&(name, coefficient)] = self.coefficients.iter().collect_array()?;
 
-        (v == 1).then_some((k, self.rhs))
+        (coefficient == 1).then_some((name, self.rhs))
     }
 }
 
@@ -268,7 +304,6 @@ impl<'s> Instruction<'s> {
 )]
 #[from((i32, i32))]
 #[display("{x},{y}")]
-#[mul(forward)]
 pub struct Coords {
     x: i32,
     y: i32,
@@ -297,6 +332,8 @@ impl Neg for Coords {
 // ###################################
 #[cfg(test)]
 mod tests {
+    use smallvec::smallvec;
+
     use super::*;
 
     #[test]
@@ -337,30 +374,37 @@ mod tests {
 
     #[test]
     fn test_eliminate_midpoint_and_offset() {
-        let mut position = Equation {
-            coefficients: RapidHashMap::from_iter([("M", 1)]),
+        let position = Equation {
+            coefficients: SmallVec::from_iter([("M", 1)]),
             rhs: Coords::from((8, 6)),
         };
         let midpoint = Equation {
-            coefficients: RapidHashMap::from_iter([("X", 1), ("B", 1), ("M", -2)]),
+            coefficients: SmallVec::from_iter([("X", 1), ("B", 1), ("M", -2)]),
             rhs: Coords::from((0, 0)),
         };
-        let mut offset = Equation {
-            coefficients: RapidHashMap::from_iter([("B", 1), ("X", -1)]),
+        let offset = Equation {
+            coefficients: SmallVec::from_iter([("B", 1), ("X", -1)]),
             rhs: Coords::from((4, 0)),
         };
 
-        // Eliminating M gives X + B = (16, 12).
-        assert!(position.eliminate(&midpoint, "M"));
-        assert_eq!(
-            position.coefficients,
-            RapidHashMap::from_iter([("X", 1), ("B", 1)])
-        );
+        let mut equations = [Some(position), Some(offset)];
+        let mut index = BTreeMap::from([("B", smallvec![1])]);
+
+        // Eliminating M gives X + B = (16, 12). Only B enters the index.
+        midpoint.eliminate_from("M", &mut equations, [0].into_iter(), &mut index);
+        assert_eq!(index["B"].as_ref(), &[1, 0]);
+        assert!(!index.contains_key("X"));
+        let position = equations[0].take().unwrap();
+        let f: SmallVec<[(&str, i32); 2]> = smallvec![("X", 1), ("B", 1)];
+        assert_eq!(position.coefficients, f);
         assert_eq!(position.rhs, Coords::from((16, 12)));
 
         // Eliminating B gives -2X = (-12, -12) before normalization.
-        assert!(offset.eliminate(&position, "B"));
-        assert_eq!(offset.coefficients, RapidHashMap::from_iter([("X", 1)]));
+        let candidates = index.remove("B").unwrap().into_iter();
+        position.eliminate_from("B", &mut equations, candidates, &mut index);
+        let offset = equations[1].as_ref().unwrap();
+        let f: SmallVec<[(&str, i32); 1]> = smallvec![("X", 1)];
+        assert_eq!(offset.coefficients, f);
         assert_eq!(offset.rhs, Coords::from((6, 6)));
     }
 
@@ -372,25 +416,25 @@ mod tests {
 
     #[test]
     fn test_solved() {
-        let mut coefficients = RapidHashMap::new();
-        coefficients.insert("X", 1);
+        let mut coefficients = SmallVec::new();
+        coefficients.push(("X", 1));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
         };
         assert_eq!(e.solved(), Some(("X", Coords::from((8, 6)))));
 
-        let mut coefficients = RapidHashMap::new();
-        coefficients.insert("X", 1);
-        coefficients.insert("B", 1);
+        let mut coefficients = SmallVec::new();
+        coefficients.push(("X", 1));
+        coefficients.push(("B", 1));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
         };
         assert_eq!(e.solved(), None);
 
-        let mut coefficients = RapidHashMap::new();
-        coefficients.insert("X", 3);
+        let mut coefficients = SmallVec::new();
+        coefficients.push(("X", 3));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
