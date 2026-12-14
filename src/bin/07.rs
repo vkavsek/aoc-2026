@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ops::Neg;
 
 use anyhow::anyhow;
@@ -11,7 +10,7 @@ use smallvec::SmallVec;
 
 advent_of_code::solution!(7);
 
-const X: &str = "X";
+const X: u32 = 24 << (5 * 5);
 
 pub fn part_one(input: &str) -> Option<Coords> {
     let mut instruction_table = InstructionTable::new();
@@ -24,7 +23,8 @@ pub fn part_one(input: &str) -> Option<Coords> {
 
 // https://textbooks.math.gatech.edu/ila/row-reduction.html
 pub fn part_two(input: &str) -> Option<Coords> {
-    let mut index: InvertedIndex = BTreeMap::new();
+    assert_eq!(encode("X"), X);
+    let mut index = InvertedIndex::with_capacity(1024);
     let mut equations = input
         .trim()
         .lines()
@@ -46,8 +46,12 @@ pub fn part_two(input: &str) -> Option<Coords> {
         })
         .collect_vec();
 
+    let mut variables = index.keys().copied().collect_vec();
+    variables.sort_unstable();
+
     // Forward elimination
-    while let Some((var, indices)) = index.pop_first() {
+    for var in variables {
+        let indices = index.remove(&var).expect("vars collected from index");
         let mut candidates = indices.into_iter();
         let Some(pivot_idx) = candidates.find(|&i| {
             equations[i as usize]
@@ -68,7 +72,7 @@ pub fn part_two(input: &str) -> Option<Coords> {
     //  0   1   4   2  | 14
     //  0   0   1   3  | 11
     //  0   0   0   1  |  3
-    // Backward elimination not needed
+    // Since we are computing X as a last variable in forward elimination - backward elimination not needed
 
     equations
         .iter()
@@ -106,19 +110,20 @@ impl<'s> InstructionTable<'s> {
     }
 }
 
-type InvertedIndex<'s> = BTreeMap<&'s str, SmallVec<[u16; 8]>>;
+type InvertedIndex = RapidHashMap<u32, SmallVec<[u16; 8]>>;
 
 /// The equations are:
 /// Pos -> M is at 8,6 -> M = (8, 6)
 /// Offset -> B is +4,+0 from X -> B - X = (4, 0)
 /// Between -> M is between A and B -> A + B - 2M = (0, 0)
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Equation<'s> {
-    coefficients: SmallVec<[(&'s str, i32); 4]>,
+struct Equation {
+    coefficients: SmallVec<[(u32, i32); 4]>,
     rhs: Coords,
 }
-impl<'s> Equation<'s> {
-    fn from_instruction(id: &'s str, instruction: Instruction<'s>) -> Self {
+impl Equation {
+    fn from_instruction<'s>(id: &str, instruction: Instruction<'s>) -> Self {
+        let id = encode(id);
         let mut coefficients = SmallVec::new();
         let rhs = match instruction {
             Instruction::Pos(coords) => {
@@ -127,12 +132,12 @@ impl<'s> Equation<'s> {
             }
             Instruction::Offset { offs, from } => {
                 coefficients.push((id, 1));
-                coefficients.push((from, -1));
+                coefficients.push((encode(from), -1));
                 offs
             }
             Instruction::Between { a, b } => {
-                coefficients.push((a, 1));
-                coefficients.push((b, 1));
+                coefficients.push((encode(a), 1));
+                coefficients.push((encode(b), 1));
                 coefficients.push((id, -2));
                 Coords::from((0, 0))
             }
@@ -151,12 +156,12 @@ impl<'s> Equation<'s> {
     /// qp - pq = 0
     fn eliminate_from(
         &self,
-        variable: &str,
+        variable: u32,
         equations: &mut [Option<Self>],
         candidate_indices: impl Iterator<Item = u16>,
-        inverted_index: &mut InvertedIndex<'s>,
+        inverted_index: &mut InvertedIndex,
     ) {
-        let name_to_coefficient = |(name, c): (&str, i32)| (name == variable).then_some(c);
+        let name_to_coefficient = |(name, c): (u32, i32)| (name == variable).then_some(c);
         let q = self
             .coefficients
             .iter()
@@ -211,12 +216,19 @@ impl<'s> Equation<'s> {
     /// Tries to normalize the equation using GCD.
     /// If it can't find a valid GCD it does nothing.
     fn normalize(&mut self) {
-        let mut divisor = self
+        let mut divisor = 0;
+        for c in self
             .coefficients
             .iter()
             .map(|&(_, c)| c)
             .chain([self.rhs.x, self.rhs.y])
-            .fold(0, gcd);
+        {
+            divisor = gcd(divisor, c);
+            if divisor == 1 {
+                break;
+            }
+        }
+
         if self.coefficients.iter().all(|&(_, v)| v.is_negative()) {
             divisor = -divisor;
         }
@@ -230,24 +242,11 @@ impl<'s> Equation<'s> {
         self.rhs.y /= divisor;
     }
 
-    fn solved(&self) -> Option<(&'s str, Coords)> {
+    fn solved(&self) -> Option<(u32, Coords)> {
         let [&(name, coefficient)] = self.coefficients.iter().collect_array()?;
 
         (coefficient == 1).then_some((name, self.rhs))
     }
-}
-
-/// Returns a nonnegative greatest common divisor of a & b.
-/// Panics if any of the values is i32::MIN
-fn gcd(a: i32, b: i32) -> i32 {
-    if [a, b].contains(&i32::MIN) {
-        panic!("GCD with i32::MIN");
-    }
-    let (mut a, mut b) = (a.abs(), b.abs());
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +327,34 @@ impl Neg for Coords {
 }
 
 // ###################################
+// ->     Helpers
+// ###################################
+
+fn encode(name: &str) -> u32 {
+    assert!((1..=6).contains(&name.len()), "invalid id: {name}");
+    let mut encoded = 0u32;
+    for byte in name.bytes() {
+        assert!(byte.is_ascii_uppercase(), "invalid id: {name}");
+        encoded = encoded << 5 | u32::from(byte - b'A' + 1);
+    }
+
+    encoded << (5 * (6 - name.len()))
+}
+
+/// Returns a nonnegative greatest common divisor of a & b.
+/// Panics if any of the values is i32::MIN
+fn gcd(a: i32, b: i32) -> i32 {
+    if [a, b].contains(&i32::MIN) {
+        panic!("GCD with i32::MIN");
+    }
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+// ###################################
 // ->     Tests
 // ###################################
 #[cfg(test)]
@@ -375,35 +402,40 @@ mod tests {
     #[test]
     fn test_eliminate_midpoint_and_offset() {
         let position = Equation {
-            coefficients: SmallVec::from_iter([("M", 1)]),
+            coefficients: SmallVec::from_iter([(encode("M"), 1)]),
             rhs: Coords::from((8, 6)),
         };
         let midpoint = Equation {
-            coefficients: SmallVec::from_iter([("X", 1), ("B", 1), ("M", -2)]),
+            coefficients: SmallVec::from_iter([
+                (encode("X"), 1),
+                (encode("B"), 1),
+                (encode("M"), -2),
+            ]),
             rhs: Coords::from((0, 0)),
         };
         let offset = Equation {
-            coefficients: SmallVec::from_iter([("B", 1), ("X", -1)]),
+            coefficients: SmallVec::from_iter([(encode("B"), 1), (encode("X"), -1)]),
             rhs: Coords::from((4, 0)),
         };
 
         let mut equations = [Some(position), Some(offset)];
-        let mut index = BTreeMap::from([("B", smallvec![1])]);
+        let mut index = RapidHashMap::new();
+        index.insert(encode("B"), smallvec![1]);
 
         // Eliminating M gives X + B = (16, 12). Only B enters the index.
-        midpoint.eliminate_from("M", &mut equations, [0].into_iter(), &mut index);
-        assert_eq!(index["B"].as_ref(), &[1, 0]);
-        assert!(!index.contains_key("X"));
+        midpoint.eliminate_from(encode("M"), &mut equations, [0].into_iter(), &mut index);
+        assert_eq!(index[&encode("B")].as_ref(), &[1, 0]);
+        assert!(!index.contains_key(&encode("X")));
         let position = equations[0].take().unwrap();
-        let f: SmallVec<[(&str, i32); 2]> = smallvec![("X", 1), ("B", 1)];
+        let f: SmallVec<[(u32, i32); 2]> = smallvec![(encode("X"), 1), (encode("B"), 1)];
         assert_eq!(position.coefficients, f);
         assert_eq!(position.rhs, Coords::from((16, 12)));
 
         // Eliminating B gives -2X = (-12, -12) before normalization.
-        let candidates = index.remove("B").unwrap().into_iter();
-        position.eliminate_from("B", &mut equations, candidates, &mut index);
+        let candidates = index.remove(&encode("B")).unwrap().into_iter();
+        position.eliminate_from(encode("B"), &mut equations, candidates, &mut index);
         let offset = equations[1].as_ref().unwrap();
-        let f: SmallVec<[(&str, i32); 1]> = smallvec![("X", 1)];
+        let f: SmallVec<[(u32, i32); 1]> = smallvec![(encode("X"), 1)];
         assert_eq!(offset.coefficients, f);
         assert_eq!(offset.rhs, Coords::from((6, 6)));
     }
@@ -417,16 +449,16 @@ mod tests {
     #[test]
     fn test_solved() {
         let mut coefficients = SmallVec::new();
-        coefficients.push(("X", 1));
+        coefficients.push((encode("X"), 1));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
         };
-        assert_eq!(e.solved(), Some(("X", Coords::from((8, 6)))));
+        assert_eq!(e.solved(), Some((encode("X"), Coords::from((8, 6)))));
 
         let mut coefficients = SmallVec::new();
-        coefficients.push(("X", 1));
-        coefficients.push(("B", 1));
+        coefficients.push((encode("X"), 1));
+        coefficients.push((encode("B"), 1));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
@@ -434,7 +466,7 @@ mod tests {
         assert_eq!(e.solved(), None);
 
         let mut coefficients = SmallVec::new();
-        coefficients.push(("X", 3));
+        coefficients.push((encode("X"), 3));
         let e = Equation {
             coefficients,
             rhs: Coords::from((8, 6)),
