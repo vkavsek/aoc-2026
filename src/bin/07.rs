@@ -10,8 +10,10 @@ use smallvec::SmallVec;
 
 advent_of_code::solution!(7);
 
+// The first slot holds X (24). The five remaining slots are zero.
 const X: u32 = 24 << (5 * 5);
 
+/// Recursively solves for `SHOVEL`, parsing only the clues it depends on.
 pub fn part_one(input: &str) -> Option<Coords> {
     let mut instruction_table = InstructionTable::new();
     for line in input.trim().lines() {
@@ -21,7 +23,7 @@ pub fn part_one(input: &str) -> Option<Coords> {
     instruction_table.search_recursive("SHOVEL")
 }
 
-// https://textbooks.math.gatech.edu/ila/row-reduction.html
+/// Finds `X` by [row reduction](https://textbooks.math.gatech.edu/ila/row-reduction.html).
 pub fn part_two(input: &str) -> Option<Coords> {
     assert_eq!(encode("X"), X);
     let mut index = InvertedIndex::with_capacity(1024);
@@ -32,6 +34,7 @@ pub fn part_two(input: &str) -> Option<Coords> {
         .map(|(i, line)| {
             let (id, instr) = line.split_once(' ').unwrap();
             let eq = Equation::from_instruction(id, Instruction::parse(instr).unwrap());
+            // Leave X out of the index so it can never be selected as a pivot.
             for name in eq
                 .coefficients
                 .iter()
@@ -46,10 +49,10 @@ pub fn part_two(input: &str) -> Option<Coords> {
         })
         .collect_vec();
 
+    // Sorting once fixes the elimination order even as individual rows gain or lose terms.
     let mut variables = index.keys().copied().collect_vec();
     variables.sort_unstable();
 
-    // Forward elimination
     for var in variables {
         let indices = index.remove(&var).expect("vars collected from index");
         let mut candidates = indices.into_iter();
@@ -61,19 +64,13 @@ pub fn part_two(input: &str) -> Option<Coords> {
             continue;
         };
 
+        // Taking the pivot leaves every other row at its original index.
         let pivot = equations[pivot_idx as usize].take().unwrap();
 
         pivot.eliminate_from(var, &mut equations, candidates, &mut index);
     }
-    // Row Echelon Form
-    //  A   B   C   X  | RHS
-    // ---------------------
-    //  1   2   0   3  | 20
-    //  0   1   4   2  | 14
-    //  0   0   1   3  | 11
-    //  0   0   0   1  |  3
-    // Since we are computing X as a last variable in forward elimination - backward elimination not needed
 
+    // Only X can remain in the unconsumed rows, so no back substitution is needed.
     equations
         .iter()
         .flatten()
@@ -81,9 +78,6 @@ pub fn part_two(input: &str) -> Option<Coords> {
         .find_map(|(id, pos)| (id == X).then_some(pos))
 }
 
-// ###################################
-// ->     Types
-// ###################################
 #[derive(Debug)]
 struct InstructionTable<'s>(RapidHashMap<&'s str, &'s str>);
 impl<'s> InstructionTable<'s> {
@@ -91,7 +85,7 @@ impl<'s> InstructionTable<'s> {
         InstructionTable(RapidHashMap::new())
     }
 
-    // Return true if insertion succesful
+    /// Stores the latest clue for this name and returns whether the name was new.
     fn insert_line(&mut self, line: &'s str) -> bool {
         let (id, instruction) = line.split_once(' ').unwrap();
         self.0.insert(id, instruction).is_none()
@@ -110,12 +104,10 @@ impl<'s> InstructionTable<'s> {
     }
 }
 
+/// Maps each variable other than `X` to rows that may still contain it.
 type InvertedIndex = RapidHashMap<u32, SmallVec<[u16; 8]>>;
 
-/// The equations are:
-/// Pos -> M is at 8,6 -> M = (8, 6)
-/// Offset -> B is +4,+0 from X -> B - X = (4, 0)
-/// Between -> M is between A and B -> A + B - 2M = (0, 0)
+/// Both axes share the same coefficients, with one right-hand side per axis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Equation {
     coefficients: SmallVec<[(u32, i32); 4]>,
@@ -136,6 +128,7 @@ impl Equation {
                 offs
             }
             Instruction::Between { a, b } => {
+                // A + B - 2M = 0 keeps the midpoint constraint integral.
                 coefficients.push((encode(a), 1));
                 coefficients.push((encode(b), 1));
                 coefficients.push((id, -2));
@@ -146,14 +139,7 @@ impl Equation {
         Self { coefficients, rhs }
     }
 
-    /// Eliminate a variable from 'equations' using self as a pivot.
-    ///
-    /// for every equation in 'equations'
-    /// let E1 = equation; let E2 = self;
-    /// let p = signed coefficient of 'variable' in E1;
-    /// let q = signed coefficient of 'variable' in E2;
-    /// let E3 = qE1 - pE2;
-    /// qp - pq = 0
+    /// For coefficients `p` in the row and `q` in the pivot, `q * row - p * pivot` cancels the variable.
     fn eliminate_from(
         &self,
         variable: u32,
@@ -169,6 +155,7 @@ impl Equation {
             .find_map(name_to_coefficient)
             .expect("pivot must contain the elim variable!");
 
+        // Rechecking candidates lets us leave stale and duplicate entries in the index.
         for i in candidate_indices {
             let Some(equation) = &mut equations[i as usize] else {
                 continue;
@@ -197,6 +184,7 @@ impl Equation {
                 match coefficient {
                     Some(coefficient) => *coefficient -= scaled_pivot_coef,
                     None => {
+                        // Register fill-in so later pivots can reach this row.
                         if name != X {
                             inverted_index.entry(name).or_default().push(i);
                         }
@@ -206,15 +194,12 @@ impl Equation {
             }
             equation.coefficients.retain(|(_, c)| *c != 0);
 
-            // Eliminate variable using: equation = equation * q - self * p
             equation.rhs = equation.rhs * q - self.rhs * p;
-            // normalize with GCD
             equation.normalize();
         }
     }
 
-    /// Tries to normalize the equation using GCD.
-    /// If it can't find a valid GCD it does nothing.
+    /// Limits coefficient growth by dividing the entire row, including both coordinates, by its GCD.
     fn normalize(&mut self) {
         let mut divisor = 0;
         for c in self
@@ -229,6 +214,7 @@ impl Equation {
             }
         }
 
+        // Even when the GCD is one, turn a lone -X into X so solved() recognizes it.
         if self.coefficients.iter().all(|&(_, v)| v.is_negative()) {
             divisor = -divisor;
         }
@@ -242,6 +228,7 @@ impl Equation {
         self.rhs.y /= divisor;
     }
 
+    /// An integral solution for a single variable has coefficient one after normalization.
     fn solved(&self) -> Option<(u32, Coords)> {
         let [&(name, coefficient)] = self.coefficients.iter().collect_array()?;
 
@@ -308,7 +295,7 @@ pub struct Coords {
     y: i32,
 }
 impl Coords {
-    // given two coordinates computes their approximate mid point.
+    /// Computes the midpoint, truncating fractional coordinates toward zero.
     fn between(&self, other: &Self) -> Self {
         Self {
             x: (self.x + other.x) / 2,
@@ -326,10 +313,7 @@ impl Neg for Coords {
     }
 }
 
-// ###################################
-// ->     Helpers
-// ###################################
-
+/// Packs one to six uppercase ASCII letters into five-bit slots. Right padding preserves sort order.
 fn encode(name: &str) -> u32 {
     assert!((1..=6).contains(&name.len()), "invalid id: {name}");
     let mut encoded = 0u32;
@@ -341,8 +325,7 @@ fn encode(name: &str) -> u32 {
     encoded << (5 * (6 - name.len()))
 }
 
-/// Returns a nonnegative greatest common divisor of a & b.
-/// Panics if any of the values is i32::MIN
+/// Panics on `i32::MIN` because its absolute value cannot fit in an `i32`.
 fn gcd(a: i32, b: i32) -> i32 {
     if [a, b].contains(&i32::MIN) {
         panic!("GCD with i32::MIN");
@@ -354,9 +337,6 @@ fn gcd(a: i32, b: i32) -> i32 {
     a
 }
 
-// ###################################
-// ->     Tests
-// ###################################
 #[cfg(test)]
 mod tests {
     use smallvec::smallvec;
@@ -422,7 +402,7 @@ mod tests {
         let mut index = RapidHashMap::new();
         index.insert(encode("B"), smallvec![1]);
 
-        // Eliminating M gives X + B = (16, 12). Only B enters the index.
+        // Eliminating M gives X + B = (16, 12). Only B gains a new row index.
         midpoint.eliminate_from(encode("M"), &mut equations, [0].into_iter(), &mut index);
         assert_eq!(index[&encode("B")].as_ref(), &[1, 0]);
         assert!(!index.contains_key(&encode("X")));
